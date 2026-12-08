@@ -1,0 +1,31 @@
+{
+  "name": "solis-auth-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Full-stack modular authentication application (React Vite TS + NestJS + MongoDB + Prisma)",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @solis/api --filter @solis/web dev",
+    "dev:api": "pnpm --filter @solis/api dev",
+    "dev:web": "pnpm --filter @solis/web dev",
+    "build": "pnpm --filter @solis/api build && pnpm --filter @solis/web build",
+    "build:api": "pnpm --filter @solis/api build",
+    "build:web": "pnpm --filter @solis/web build",
+    "lint": "pnpm --filter @solis/api lint && pnpm --filter @solis/web lint",
+    "typecheck": "pnpm --filter @solis/api typecheck && pnpm --filter @solis/web typecheck",
+    "test": "pnpm --filter @solis/api test && pnpm --filter @solis/web test",
+    "test:api": "pnpm --filter @solis/api test",
+    "test:api:e2e": "pnpm --filter @solis/api test:e2e",
+    "test:web": "pnpm --filter @solis/web test",
+    "prisma:generate": "pnpm --filter @solis/api prisma:generate",
+    "prisma:push": "pnpm --filter @solis/api prisma:push",
+    "prisma:studio": "pnpm --filter @solis/api prisma:studio",
+    "docker:mongo": "docker compose up -d mongo mongo-init",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down"
+  }
+}

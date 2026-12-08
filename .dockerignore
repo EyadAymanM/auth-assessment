@@ -1,0 +1,12 @@
+node_modules
+.git
+.github
+.agents
+.taste-skill
+dist
+coverage
+.env
+apps/api/.env
+apps/web/.env
+*.log
+.DS_Store

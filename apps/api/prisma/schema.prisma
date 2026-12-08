@@ -1,0 +1,105 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+/// Supported authentication providers.
+/// Phase 1 implements LOCAL (email/password). GOOGLE is modelled here for Phase 2.
+enum AuthProvider {
+  LOCAL
+  GOOGLE
+}
+
+/// Categorized user visits and interactions recorded in ActivityLog.
+enum ActivityType {
+  PAGE_VISIT
+  SIGN_UP
+  SIGN_IN
+  SIGN_IN_FAILED
+  TOKEN_REFRESH
+  LOGOUT
+  LOGOUT_ALL
+  PROFILE_VIEW
+  THEME_CHANGE
+  INTERACTION
+}
+
+/// Core user identity record.
+/// `passwordHash`, `avatarUrl`, and `emailVerified` are nullable so Phase 2
+/// OAuth-only users (e.g., Google Sign-In) can authenticate without a local password.
+model User {
+  id            String         @id @default(auto()) @map("_id") @db.ObjectId
+  email         String         @unique
+  name          String
+  passwordHash  String?
+  avatarUrl     String?
+  emailVerified DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  oauthAccounts OAuthAccount[]
+  sessions      Session[]
+  activityLogs  ActivityLog[]
+
+  @@map("users")
+}
+
+/// External identity links (Phase 2: Google Sign-In and future OAuth providers).
+/// Allows linking one or more external providers to an existing User record.
+model OAuthAccount {
+  id                String       @id @default(auto()) @map("_id") @db.ObjectId
+  userId            String       @db.ObjectId
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          AuthProvider
+  providerAccountId String
+  accessToken       String?
+  refreshToken      String?
+  expiresAt         DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+/// Server-tracked authentication session.
+/// Enables rotating refresh tokens and immediate server-side revocation on logout.
+model Session {
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId           String    @db.ObjectId
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String    @unique
+  userAgent        String?
+  ipAddress        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId, revokedAt])
+  @@map("sessions")
+}
+
+/// Persistent audit and telemetry trail for visits and user interactions.
+model ActivityLog {
+  id        String       @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String?      @db.ObjectId
+  user      User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  type      ActivityType
+  path      String?
+  method    String?
+  ipAddress String?
+  userAgent String?
+  metadata  Json?
+  createdAt DateTime     @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+  @@map("activity_logs")
+}
