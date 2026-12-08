@@ -13,6 +13,16 @@ function bootstrapServerless(): Promise<Express> {
 
   cachedAppPromise = (async () => {
     const expressInstance = express();
+
+    expressInstance.get('/', (_req, res) => {
+      res.status(200).json({
+        service: 'Solis Authentication API',
+        status: 'ok',
+        health: '/api/health',
+        docs: '/api/docs',
+      });
+    });
+
     const app = await NestFactory.create(
       AppModule,
       new ExpressAdapter(expressInstance),
