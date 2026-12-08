@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { AuthShell } from '@/components/auth-shell';
+import { GoogleSignInButton } from '@/components/google-sign-in-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,8 +15,9 @@ import { signInSchema, type SignInFormValues } from '@/lib/validation';
 
 export function SignInPage() {
   const navigate = useNavigate();
-  const { signIn } = useAuth();
+  const { signIn, signInWithGoogle } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
+  const [isGooglePending, setIsGooglePending] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -43,6 +45,25 @@ export function SignInPage() {
       } else {
         setServerError('Unable to sign in right now. Please try again.');
       }
+    }
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    setServerError(null);
+    setIsGooglePending(true);
+    try {
+      await signInWithGoogle(credential);
+      navigate('/app', { replace: true });
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setServerError(error.message);
+      } else {
+        setServerError(
+          'Unable to sign in with Google right now. Please try again.',
+        );
+      }
+    } finally {
+      setIsGooglePending(false);
     }
   };
 
@@ -145,7 +166,7 @@ export function SignInPage() {
 
         <Button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || isGooglePending}
           className="w-full font-semibold"
         >
           {isSubmitting ? (
@@ -160,6 +181,14 @@ export function SignInPage() {
             </>
           )}
         </Button>
+
+        <GoogleSignInButton
+          mode="signin"
+          disabled={isSubmitting}
+          isLoading={isGooglePending}
+          onCredential={handleGoogleCredential}
+          onError={(message) => setServerError(message)}
+        />
       </form>
     </AuthShell>
   );

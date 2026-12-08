@@ -6,16 +6,18 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { ActivityType } from '@prisma/client';
+import { ActivityType, AuthProvider } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { ActivityService } from '../activity/activity.service';
 import { RequestMeta } from '../common/utils/request-meta.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { GoogleAuthDto } from './dto/google-auth.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { SignInDto } from './dto/signin.dto';
 import { SignUpDto } from './dto/signup.dto';
+import { GoogleTokenVerifierService } from './google-token-verifier.service';
 import {
   AuthenticatedUser,
   JwtPayload,
@@ -51,6 +53,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly activityService: ActivityService,
+    private readonly googleTokenVerifier: GoogleTokenVerifierService,
   ) {}
 
   async signUp(dto: SignUpDto, meta: RequestMeta) {
@@ -158,6 +161,161 @@ export class AuthService {
       },
       tokens,
     };
+  }
+
+  async signInWithGoogle(dto: GoogleAuthDto, meta: RequestMeta) {
+    const identity = await this.googleTokenVerifier.verifyIdToken(
+      dto.credential,
+    );
+
+    const existingOAuth = await this.prisma.oAuthAccount.findUnique({
+      where: {
+        provider_providerAccountId: {
+          provider: AuthProvider.GOOGLE,
+          providerAccountId: identity.sub,
+        },
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            avatarUrl: true,
+            emailVerified: true,
+            createdAt: true,
+          },
+        },
+      },
+    });
+
+    let user: {
+      id: string;
+      email: string;
+      name: string;
+      avatarUrl: string | null;
+      createdAt: Date;
+    };
+    let activityType: ActivityType = ActivityType.SIGN_IN;
+    let activityMetadata: Record<string, unknown> = { provider: 'GOOGLE' };
+
+    if (existingOAuth) {
+      let avatarUrl = existingOAuth.user.avatarUrl;
+      if (
+        (identity.avatarUrl && identity.avatarUrl !== avatarUrl) ||
+        !existingOAuth.user.emailVerified
+      ) {
+        const updated = await this.prisma.user.update({
+          where: { id: existingOAuth.user.id },
+          data: {
+            avatarUrl: identity.avatarUrl ?? avatarUrl,
+            emailVerified: existingOAuth.user.emailVerified ?? new Date(),
+          },
+          select: { avatarUrl: true },
+        });
+        avatarUrl = updated.avatarUrl;
+      }
+
+      user = {
+        id: existingOAuth.user.id,
+        email: existingOAuth.user.email,
+        name: existingOAuth.user.name,
+        avatarUrl,
+        createdAt: existingOAuth.user.createdAt,
+      };
+    } else {
+      const existingByEmail = await this.prisma.user.findUnique({
+        where: { email: identity.email },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          avatarUrl: true,
+          emailVerified: true,
+          createdAt: true,
+        },
+      });
+
+      if (existingByEmail) {
+        // Prevent account takeover: never auto-link Google to an unverified local password account.
+        if (!existingByEmail.emailVerified) {
+          throw new ConflictException(
+            'An account with this email already exists using email and password. Please sign in with your password.',
+          );
+        }
+
+        await this.prisma.oAuthAccount.create({
+          data: {
+            userId: existingByEmail.id,
+            provider: AuthProvider.GOOGLE,
+            providerAccountId: identity.sub,
+          },
+        });
+
+        let avatarUrl = existingByEmail.avatarUrl;
+        if (!avatarUrl && identity.avatarUrl) {
+          const updated = await this.prisma.user.update({
+            where: { id: existingByEmail.id },
+            data: { avatarUrl: identity.avatarUrl },
+            select: { avatarUrl: true },
+          });
+          avatarUrl = updated.avatarUrl;
+        }
+
+        user = {
+          id: existingByEmail.id,
+          email: existingByEmail.email,
+          name: existingByEmail.name,
+          avatarUrl,
+          createdAt: existingByEmail.createdAt,
+        };
+        activityMetadata = { provider: 'GOOGLE', linked: true };
+      } else {
+        const created = await this.prisma.user.create({
+          data: {
+            email: identity.email,
+            name: identity.name,
+            passwordHash: null,
+            avatarUrl: identity.avatarUrl,
+            emailVerified: new Date(),
+            oauthAccounts: {
+              create: {
+                provider: AuthProvider.GOOGLE,
+                providerAccountId: identity.sub,
+              },
+            },
+          },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            avatarUrl: true,
+            createdAt: true,
+          },
+        });
+
+        user = created;
+        activityType = ActivityType.SIGN_UP;
+      }
+    }
+
+    const tokens = await this.createSessionAndTokens(user.id, user.email, meta);
+
+    await this.activityService.record({
+      userId: user.id,
+      type: activityType,
+      path: meta.path,
+      method: meta.method,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      metadata: activityMetadata,
+    });
+
+    this.logger.log(
+      `Google auth (${activityType}): userId=${user.id}`,
+    );
+
+    return { user, tokens };
   }
 
   async refresh(dto: RefreshTokenDto, meta: RequestMeta) {

@@ -115,7 +115,7 @@ export function AuthShell({
             <BrandMark inverted />
             <span className="inline-flex items-center gap-2 rounded-sm border border-panel-border bg-panel-card px-2.5 py-1 font-mono text-xs text-panel-muted">
               <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-              Phase 1 · Local Auth
+              Local &amp; Google Auth
             </span>
           </div>
 
@@ -175,7 +175,7 @@ export function AuthShell({
 
           <div className="flex items-center justify-between border-t border-panel-border pt-6 text-[13px] text-panel-muted">
             <span>Solis Workspace</span>
-            <span className="font-mono">Google Sign-In schema ready</span>
+            <span className="font-mono">Google Sign-In · MongoDB Atlas</span>
           </div>
         </motion.div>
       </motion.aside>

@@ -1,18 +1,19 @@
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { ActivityType } from '@prisma/client';
+import { ActivityType, AuthProvider } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { ActivityService } from '../activity/activity.service';
 import { RequestMeta } from '../common/utils/request-meta.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, parseDurationToMs } from './auth.service';
+import { GoogleTokenVerifierService } from './google-token-verifier.service';
 
 describe('AuthService', () => {
   let service: AuthService;
   let prisma: {
-    user: { findUnique: jest.Mock; create: jest.Mock };
+    user: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
     session: {
       create: jest.Mock;
       findUnique: jest.Mock;
@@ -20,11 +21,16 @@ describe('AuthService', () => {
       updateMany: jest.Mock;
       count: jest.Mock;
     };
-    oAuthAccount: { findMany: jest.Mock };
+    oAuthAccount: {
+      findMany: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+    };
   };
   let jwtService: { signAsync: jest.Mock; verifyAsync: jest.Mock };
   let configService: { get: jest.Mock; getOrThrow: jest.Mock };
   let activityService: { record: jest.Mock };
+  let googleTokenVerifier: { verifyIdToken: jest.Mock };
 
   const meta: RequestMeta = {
     ipAddress: '127.0.0.1',
@@ -35,7 +41,7 @@ describe('AuthService', () => {
 
   beforeEach(() => {
     prisma = {
-      user: { findUnique: jest.fn(), create: jest.fn() },
+      user: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
       session: {
         create: jest.fn(),
         findUnique: jest.fn(),
@@ -43,7 +49,11 @@ describe('AuthService', () => {
         updateMany: jest.fn(),
         count: jest.fn(),
       },
-      oAuthAccount: { findMany: jest.fn() },
+      oAuthAccount: {
+        findMany: jest.fn(),
+        findUnique: jest.fn(),
+        create: jest.fn(),
+      },
     };
 
     jwtService = {
@@ -66,11 +76,16 @@ describe('AuthService', () => {
       record: jest.fn().mockResolvedValue(null),
     };
 
+    googleTokenVerifier = {
+      verifyIdToken: jest.fn(),
+    };
+
     service = new AuthService(
       prisma as unknown as PrismaService,
       jwtService as unknown as JwtService,
       configService as unknown as ConfigService,
       activityService as unknown as ActivityService,
+      googleTokenVerifier as unknown as GoogleTokenVerifierService,
     );
   });
 
@@ -301,6 +316,105 @@ describe('AuthService', () => {
       await expect(service.logout(undefined, {}, meta)).rejects.toThrow(
         UnauthorizedException,
       );
+    });
+  });
+
+  describe('signInWithGoogle', () => {
+    const googleIdentity = {
+      sub: 'google-sub-12345',
+      email: 'maya@solis.example',
+      emailVerified: true,
+      name: 'Maya Lin',
+      avatarUrl: 'https://lh3.googleusercontent.com/avatar.jpg',
+    };
+
+    it('creates a new user and GOOGLE OAuthAccount on first Google sign-in', async () => {
+      googleTokenVerifier.verifyIdToken.mockResolvedValue(googleIdentity);
+      prisma.oAuthAccount.findUnique.mockResolvedValue(null);
+      prisma.user.findUnique.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue({
+        id: '6755e9f4d8c4a123456789ff',
+        email: googleIdentity.email,
+        name: googleIdentity.name,
+        avatarUrl: googleIdentity.avatarUrl,
+        createdAt: new Date('2026-12-08T00:00:00Z'),
+      });
+      prisma.session.create.mockResolvedValue({});
+
+      const result = await service.signInWithGoogle(
+        { credential: 'valid-google-id-token' },
+        meta,
+      );
+
+      expect(result.user.email).toBe('maya@solis.example');
+      expect(result.tokens.accessToken).toContain('signed-access-');
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'maya@solis.example',
+            passwordHash: null,
+            oauthAccounts: {
+              create: {
+                provider: AuthProvider.GOOGLE,
+                providerAccountId: 'google-sub-12345',
+              },
+            },
+          }),
+        }),
+      );
+      expect(activityService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: ActivityType.SIGN_UP,
+          metadata: { provider: 'GOOGLE' },
+        }),
+      );
+    });
+
+    it('signs in an existing linked Google account', async () => {
+      googleTokenVerifier.verifyIdToken.mockResolvedValue(googleIdentity);
+      prisma.oAuthAccount.findUnique.mockResolvedValue({
+        id: 'oauth-1',
+        user: {
+          id: '6755e9f4d8c4a123456789ff',
+          email: googleIdentity.email,
+          name: googleIdentity.name,
+          avatarUrl: googleIdentity.avatarUrl,
+          emailVerified: new Date('2026-12-08T00:00:00Z'),
+          createdAt: new Date('2026-12-08T00:00:00Z'),
+        },
+      });
+      prisma.session.create.mockResolvedValue({});
+
+      const result = await service.signInWithGoogle(
+        { credential: 'valid-google-id-token' },
+        meta,
+      );
+
+      expect(result.user.id).toBe('6755e9f4d8c4a123456789ff');
+      expect(activityService.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: ActivityType.SIGN_IN,
+          metadata: { provider: 'GOOGLE' },
+        }),
+      );
+    });
+
+    it('rejects automatic linking when an unverified local password account owns the email', async () => {
+      googleTokenVerifier.verifyIdToken.mockResolvedValue(googleIdentity);
+      prisma.oAuthAccount.findUnique.mockResolvedValue(null);
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'local-user-1',
+        email: googleIdentity.email,
+        name: 'Existing Local',
+        avatarUrl: null,
+        emailVerified: null,
+        createdAt: new Date(),
+      });
+
+      await expect(
+        service.signInWithGoogle({ credential: 'valid-google-id-token' }, meta),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.oAuthAccount.create).not.toHaveBeenCalled();
     });
   });
 });

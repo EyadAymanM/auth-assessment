@@ -221,4 +221,18 @@ describe('Solis Auth API (e2e)', () => {
   it('POST /api/auth/logout rejects requests with neither valid access nor refresh token', async () => {
     await request(app.getHttpServer()).post('/api/auth/logout').expect(401);
   });
+
+  it('POST /api/auth/google validates credential payload and rejects invalid tokens', async () => {
+    await request(app.getHttpServer())
+      .post('/api/auth/google')
+      .send({})
+      .expect(400);
+
+    const res = await request(app.getHttpServer())
+      .post('/api/auth/google')
+      .send({ credential: 'invalid-google-jwt' });
+
+    // Returns 503 when GOOGLE_CLIENT_ID is unset locally, or 401 when configured
+    expect([401, 503]).toContain(res.status);
+  });
 });

@@ -112,13 +112,25 @@ The following items were also identified by **Claude Opus 5.5** and intentionall
 
 ---
 
-## 6. Verification Summary
+## 6. Phase 2: Google Sign-In, MongoDB Atlas & Vercel Hosting Setup (Branch `phase-2/google-auth-vercel`)
+
+Implemented by **Gemini 4 Neon** on a dedicated `phase-2/google-auth-vercel` branch so `main` remains clean as Phase 1 for anyone cloning the repository:
+- **Backend Google Sign-In (`POST /api/auth/google`)**: Added `google-auth-library` (`GoogleTokenVerifierService`), `GoogleAuthDto`, and `AuthService.signInWithGoogle`. Verifies Google Identity Services ID tokens cryptographically against `GOOGLE_CLIENT_ID`, requires `email_verified === true`, creates/links `OAuthAccount` (`AuthProvider.GOOGLE`) + MongoDB `Session` + JWTs, redacts `req.body.credential` in Pino logs, and refuses auto-linking onto unverified local password accounts (`409 Conflict`) to prevent account-takeover pre-hijacking.
+- **Frontend Google Sign-In (`GoogleSignInButton`)**: Built a zero-wrapper native Google Identity Services component (`apps/web/src/components/google-sign-in-button.tsx`) to avoid React 19 peer dependency conflicts with `@react-oauth/google`. Lazy-loads Google's GIS script only when `VITE_GOOGLE_CLIENT_ID` is configured, adapts width via `ResizeObserver` and light/dark theme dynamically, renders on `/signin` and `/signup`, and displays Google avatar + provider badge on `/app`.
+- **Vercel Serverless & MongoDB Atlas Hardening**:
+  - Replaced raw `apps/api/api/index.ts` with `tsc`-compiled `apps/api/src/serverless.ts` → `dist/serverless.js` + thin CommonJS shim `apps/api/api/index.js` and `includeFiles: "{dist/**,prisma/**}"` in `apps/api/vercel.json`, preventing `@vercel/node`'s esbuild from stripping NestJS TypeScript decorator metadata.
+  - Enabled Express `trust proxy`, stripped trailing slashes from `CORS_ORIGINS`, returned clean CORS denials instead of 500 errors, defaulted `demo-delay.ts` to `0ms` in production builds unless `VITE_DEMO_DELAY_MS` is explicitly set, tightened `.gitignore` against secret files, and updated `README.md` with step-by-step MongoDB Atlas, Google Cloud Console, and two-project Vercel deployment guides.
+
+---
+
+## 7. Verification Summary
 
 The following checks were executed and confirmed passing by the agent:
 - `pnpm install` — Clean lockfile generation & Prisma Client v6.19.3 generation.
 - `prisma validate` — MongoDB schema validated cleanly.
 - `pnpm lint` — ESLint passed with **0 errors and 0 warnings** across `apps/api` and `apps/web`.
 - `pnpm typecheck` — TypeScript passed cleanly in both workspaces.
-- `pnpm test` — All **12/12** NestJS Jest unit tests and **11/11** React/Vitest component tests passed.
-- `pnpm test:api:e2e` — All **12/12** Supertest E2E tests passed against live MongoDB (`rs0`).
-- `pnpm build` — Clean NestJS production build and Vite production bundle.
+- `pnpm test` — All **18/18** NestJS Jest unit tests and **12/12** React/Vitest component tests passed.
+- `pnpm test:api:e2e` — All **13/13** Supertest E2E tests passed against live MongoDB (`rs0`).
+- `nest build` & `pnpm build:web` — Clean NestJS serverless/local builds (`api/index.js` verified loadable) and Vite production bundle.
+- Secret hygiene check — Verified zero `.env` or secret files tracked or staged in Git.

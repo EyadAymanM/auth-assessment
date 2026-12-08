@@ -37,6 +37,7 @@ import { PrismaModule } from './prisma/prisma.module';
                 'req.headers.cookie',
                 'req.body.password',
                 'req.body.refreshToken',
+                'req.body.credential',
                 'res.headers["set-cookie"]',
               ],
               censor: '[REDACTED]',

@@ -50,11 +50,16 @@ export function configureApp(app: INestApplication): void {
     }),
   );
 
+  const httpServer = app.getHttpAdapter().getInstance() as {
+    set?: (key: string, value: unknown) => void;
+  };
+  httpServer.set?.('trust proxy', 1);
+
   const configService = app.get(ConfigService);
   const rawOrigins = configService.get<string>('CORS_ORIGINS') ?? '';
   const allowedOrigins = rawOrigins
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   app.enableCors({
@@ -62,14 +67,15 @@ export function configureApp(app: INestApplication): void {
       origin: string | undefined,
       callback: (err: Error | null, allow?: boolean) => void,
     ) => {
+      const normalizedOrigin = origin?.replace(/\/+$/, '');
       if (
-        !origin ||
+        !normalizedOrigin ||
         allowedOrigins.includes('*') ||
-        allowedOrigins.includes(origin)
+        allowedOrigins.includes(normalizedOrigin)
       ) {
         callback(null, true);
       } else {
-        callback(new Error(`Origin ${origin} is not allowed by CORS`), false);
+        callback(null, false);
       }
     },
     credentials: true,

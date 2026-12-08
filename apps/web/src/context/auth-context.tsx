@@ -30,6 +30,7 @@ interface AuthContextValue {
     password: string;
   }) => Promise<void>;
   signIn: (input: { email: string; password: string }) => Promise<void>;
+  signInWithGoogle: (credential: string) => Promise<void>;
   signOut: () => Promise<void>;
   signOutAll: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -198,6 +199,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const signInWithGoogle = useCallback(async (credential: string) => {
+    // DEMO_DELAY: remove this line later to skip previewing the Google auth spinner
+    await previewLoadingDelay(500);
+    const result = await apiClient.signInWithGoogle({ credential });
+    setStoredTokens(result.tokens);
+    setUser(result.user);
+
+    try {
+      const profile = await apiClient.getProfile();
+      setUser(profile.user);
+      setSession(profile.session);
+    } catch {
+      // Basic user info is already available from Google auth response.
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       // DEMO_DELAY: remove this line later to skip previewing the sign-out spinner
@@ -233,6 +250,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: Boolean(user),
         signUp,
         signIn,
+        signInWithGoogle,
         signOut,
         signOutAll,
         refreshProfile,

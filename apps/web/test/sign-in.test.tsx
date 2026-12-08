@@ -85,4 +85,82 @@ describe('SignInPage', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('signs in with Google when VITE_GOOGLE_CLIENT_ID is configured', async () => {
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'test-client.apps.googleusercontent.com');
+
+    let capturedCallback:
+      | ((response: { credential?: string }) => void)
+      | undefined;
+
+    window.google = {
+      accounts: {
+        id: {
+          initialize: vi.fn((config) => {
+            capturedCallback = config.callback;
+          }),
+          renderButton: vi.fn((parent) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = 'Sign in with Google';
+            btn.onclick = () =>
+              capturedCallback?.({ credential: 'mock-google-id-token' });
+            parent.appendChild(btn);
+          }),
+          cancel: vi.fn(),
+        },
+      },
+    };
+
+    const googleSpy = vi
+      .spyOn(apiClient, 'signInWithGoogle')
+      .mockResolvedValue({
+        user: {
+          id: 'u-google-1',
+          name: 'Maya Lin',
+          email: 'maya@solis.example',
+          avatarUrl: 'https://lh3.googleusercontent.com/maya.png',
+          createdAt: '2026-12-08T10:00:00.000Z',
+        },
+        tokens: {
+          accessToken: 'google-access',
+          refreshToken: 'google-refresh',
+          expiresIn: 900,
+        },
+      });
+    vi.spyOn(apiClient, 'getProfile').mockResolvedValue({
+      user: {
+        id: 'u-google-1',
+        name: 'Maya Lin',
+        email: 'maya@solis.example',
+        avatarUrl: 'https://lh3.googleusercontent.com/maya.png',
+        createdAt: '2026-12-08T10:00:00.000Z',
+      },
+      session: {
+        currentSessionId: 's-g-1',
+        activeSessions: 1,
+        linkedProviders: ['GOOGLE'],
+      },
+    });
+
+    const user = userEvent.setup();
+    renderAt('/signin');
+
+    const googleButton = await screen.findByRole('button', {
+      name: /sign in with google/i,
+    });
+    await user.click(googleButton);
+
+    expect(googleSpy).toHaveBeenCalledWith({
+      credential: 'mock-google-id-token',
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /welcome, maya lin/i }),
+      ).toBeInTheDocument();
+    });
+
+    delete window.google;
+    vi.unstubAllEnvs();
+  });
 });

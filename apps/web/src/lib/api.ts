@@ -258,6 +258,13 @@ export const apiClient = {
     });
   },
 
+  signInWithGoogle(input: { credential: string }) {
+    return request<AuthSessionResponse>('/auth/google', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
   getProfile() {
     return request<ProfileResponse>('/auth/me', {
       method: 'GET',

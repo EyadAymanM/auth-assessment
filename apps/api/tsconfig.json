@@ -19,5 +19,5 @@
     "strictBindCallApply": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/**/*", "api/**/*", "test/**/*"]
+  "include": ["src/**/*", "test/**/*"]
 }

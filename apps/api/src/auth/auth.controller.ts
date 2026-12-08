@@ -23,6 +23,7 @@ import {
   AuthSessionResponseDto,
   ProfileResponseDto,
 } from './dto/auth-response.dto';
+import { GoogleAuthDto } from './dto/google-auth.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { SignInDto } from './dto/signin.dto';
@@ -67,6 +68,30 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
   async signIn(@Body() dto: SignInDto, @Req() req: Request) {
     return this.authService.signIn(dto, extractRequestMeta(req));
+  }
+
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Sign in or register using a Google Identity Services ID token',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Authenticated with Google and session issued',
+    type: AuthSessionResponseDto,
+  })
+  @ApiResponse({ status: 401, description: 'Invalid or unverified Google token' })
+  @ApiResponse({
+    status: 409,
+    description: 'Email already exists as an unverified local password account',
+  })
+  @ApiResponse({
+    status: 503,
+    description: 'Google Sign-In is not configured on this server',
+  })
+  async googleAuth(@Body() dto: GoogleAuthDto, @Req() req: Request) {
+    return this.authService.signInWithGoogle(dto, extractRequestMeta(req));
   }
 
   @Post('refresh')

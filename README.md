@@ -30,8 +30,11 @@ A modular sign-up, sign-in, and protected session application built as a `pnpm` 
   - Warm neutral light & dark modes built around `#fc794b` with WCAG AA+ contrast in both themes (zero violet/purple tints).
   - Built with Tailwind CSS v4, shadcn/ui primitives, and `motion/react` (respecting `prefers-reduced-motion`).
   - Editorial split-screen auth layout collapsing cleanly to a single column on mobile.
-- **Phase 2 Google Sign-In Readiness**:
-  - Prisma schema includes `AuthProvider.GOOGLE`, a dedicated `OAuthAccount` model (`[provider, providerAccountId]` compound unique index), and nullable `User.passwordHash`, `avatarUrl`, and `emailVerified` fields. Phase 1 operates on local email/password credentials only.
+- **Google Sign-In (Phase 2)**:
+  - Native **Google Identity Services (GIS)** button on both `/signin` and `/signup` (lazy-loaded only when `VITE_GOOGLE_CLIENT_ID` is configured; automatically matches light/dark mode and container width).
+  - Server-side cryptographic ID-token verification via `google-auth-library` (`POST /api/auth/google`), persisting linked `OAuthAccount` records (`AuthProvider.GOOGLE`) and issuing the same MongoDB-backed `Session` + JWT tokens.
+  - Prevents account takeover by requiring verified Google emails (`email_verified === true`) and refusing automatic linking onto unverified local password accounts (`409 Conflict`).
+  - Displays Google profile avatar and provider badge on `/app`.
 
 ---
 
@@ -42,18 +45,19 @@ A modular sign-up, sign-in, and protected session application built as a `pnpm` 
 ├── .github/workflows/ci.yml      # Lint, typecheck, unit tests, MongoDB E2E tests, Docker build checks
 ├── apps/
 │   ├── api/                      # NestJS + Prisma 6 + MongoDB API
-│   │   ├── api/index.ts          # Vercel Serverless Express handler
+│   │   ├── api/index.js          # Thin Vercel Serverless wrapper -> dist/serverless.js
 │   │   ├── prisma/schema.prisma  # User, OAuthAccount, Session, ActivityLog
 │   │   ├── src/
 │   │   │   ├── activity/         # Visit/interaction logging endpoints & service
-│   │   │   ├── auth/             # Signup, signin, refresh, profile, logout, JWT strategy & guards
+│   │   │   ├── auth/             # Local + Google OAuth, sessions, JWT strategy & guards
 │   │   │   ├── common/           # Global exception filter, decorators, request metadata
 │   │   │   ├── config/           # Environment validation (class-validator)
 │   │   │   ├── health/           # GET /api/health with MongoDB ping
 │   │   │   ├── prisma/           # Global PrismaService lifecycle wrapper
 │   │   │   ├── app.factory.ts    # Shared Nest configuration (local, Vercel, E2E tests)
 │   │   │   ├── app.module.ts
-│   │   │   └── main.ts
+│   │   │   ├── main.ts
+│   │   │   └── serverless.ts     # Compiled Vercel NestJS handler (preserves DI metadata)
 │   │   ├── test/                 # Jest + Supertest E2E suite
 │   │   ├── Dockerfile
 │   │   └── vercel.json
@@ -223,7 +227,8 @@ pnpm dev
 | `JWT_REFRESH_SECRET` | **Yes** | — | Distinct signing secret for refresh tokens (min 16 chars; use 32+ random bytes) |
 | `JWT_ACCESS_EXPIRES_IN` | No | `15m` | Access token TTL (`15m`, `1h`, etc.) |
 | `JWT_REFRESH_EXPIRES_IN` | No | `7d` | Refresh token & DB session TTL |
-| `CORS_ORIGINS` | No | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed frontend origins |
+| `GOOGLE_CLIENT_ID` | No | `""` | Google OAuth 2.0 Web Client ID (enables `POST /api/auth/google`; must match `VITE_GOOGLE_CLIENT_ID`) |
+| `CORS_ORIGINS` | No | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed frontend origins (trailing slashes stripped automatically) |
 | `LOG_LEVEL` | No | `info` | Pino log verbosity (`debug`, `info`, `warn`, `error`) |
 | `THROTTLE_TTL_MS` | No | `60000` | Global rate-limit window in milliseconds |
 | `THROTTLE_LIMIT` | No | `60` | Max requests per IP per window |
@@ -233,7 +238,8 @@ pnpm dev
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `VITE_API_URL` | No | `http://localhost:3001/api` | Full API base URL (including `/api`, no trailing slash) |
-| `VITE_DEMO_DELAY_MS` | No | `600` | Optional artificial delay (ms) to preview spinners/loaders; set `0` to disable |
+| `VITE_GOOGLE_CLIENT_ID` | No | `""` | Public Google OAuth 2.0 Web Client ID (renders the Google Sign-In button when set) |
+| `VITE_DEMO_DELAY_MS` | No | `600` (dev) / `0` (prod) | Optional artificial delay (ms) to preview spinners/loaders; defaults to `0` in production unless explicitly set |
 
 ---
 
@@ -258,6 +264,7 @@ Interactive OpenAPI / Swagger documentation is served automatically at:
 | `GET` | `/api/health` | Public | API and MongoDB ping status |
 | `POST` | `/api/auth/signup` | Public (throttled) | Create user account, start session, return tokens |
 | `POST` | `/api/auth/signin` | Public (throttled) | Authenticate user, start session, return tokens |
+| `POST` | `/api/auth/google` | Public (throttled) | Verify Google ID token (`{ credential }`), create/sign in user, start session |
 | `POST` | `/api/auth/refresh` | Public (throttled) | Rotate refresh token & issue new access token |
 | `GET` | `/api/auth/me` | **Bearer JWT** | Fetch authenticated user profile & active session summary |
 | `POST` | `/api/auth/logout` | **Bearer JWT or `refreshToken`** | Revoke current session immediately in MongoDB (works even if the short-lived access token already expired) |
@@ -305,44 +312,80 @@ Runs automatically on every push to `main` and every pull request:
 
 ---
 
-## Deploying to Vercel (Two Projects from One Monorepo)
+## Deploying to Vercel with MongoDB Atlas & Google Sign-In (In Exact Order)
 
-Both applications are pre-configured for Vercel deployment out of the box:
+> **Branch Note:** The `main` branch stays on **Phase 1** (local email/password auth) for anyone cloning the repo. This `phase-2/google-auth-vercel` branch adds Google Sign-In and Vercel serverless + MongoDB Atlas deployment.
+>
+> **Secret Safety Rule:** Never commit `.env`, `.env.local`, or real connection strings/secrets to Git. `.gitignore` ignores all `.env*` files (except `.env.example`), `.vercel/`, `*.pem`, `*.key`, and `service-account*.json`. Enter all real secrets strictly in **Vercel → Project Settings → Environment Variables** or local gitignored `.env` files.
 
-### 1. Deploy the Backend (`apps/api`)
-1. Create a MongoDB Atlas cluster (Atlas clusters run as replica sets by default) and copy its `mongodb+srv://...` connection string.
-2. Import this repository in Vercel and create a project with:
+Follow these steps **in order** so each service already has the values it needs from the previous one:
+
+### Step 1 — MongoDB Atlas (Database First)
+1. Create a free **M0** cluster in [MongoDB Atlas](https://www.mongodb.com/atlas) (Atlas clusters run as replica sets by default, which Prisma requires).
+2. Go to **Database Access** → create a database user with read/write access and note the username & password.
+3. Go to **Network Access** → click **Add IP Address** → allow `0.0.0.0/0` (required for Vercel Serverless Functions' dynamic egress IPs).
+4. Go to **Database → Connect → Drivers** and copy your SRV URI, adding the database name (`solis_auth`) before the `?`:
+   ```text
+   mongodb+srv://<db_user>:<db_password>@<cluster>.mongodb.net/solis_auth?retryWrites=true&w=majority&appName=SolisAuth
+   ```
+   *(URL-encode any special characters in the password such as `@`, `#`, `:`, or `/`.)*
+5. Push the Prisma schema and unique indexes once against Atlas from your terminal without writing the URI to any tracked file:
+   - **PowerShell (Windows)**:
+     ```powershell
+     $env:DATABASE_URL="mongodb+srv://<db_user>:<db_password>@<cluster>.mongodb.net/solis_auth?retryWrites=true&w=majority"
+     pnpm prisma:push
+     Remove-Item Env:DATABASE_URL
+     ```
+   - **Bash (Linux / macOS)**:
+     ```bash
+     DATABASE_URL="mongodb+srv://<db_user>:<db_password>@<cluster>.mongodb.net/solis_auth?retryWrites=true&w=majority" pnpm prisma:push
+     ```
+
+### Step 2 — Google Cloud Console (Create OAuth Web Client ID)
+Because Solis uses the **Google Identity Services ID-Token flow**, you only need the **Web Client ID** (no OAuth Client Secret required):
+1. Open [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials) and create/select a project.
+2. Configure the **OAuth consent screen** (External, add app name, support email, and add your Google account under **Test users** while in Testing mode).
+3. Click **Create Credentials → OAuth client ID → Application type: Web application**.
+4. Under **Authorized JavaScript origins**, add `http://localhost:5173` for now (you will add your Vercel frontend URL in Step 5). Leave Authorized redirect URIs empty.
+5. Click **Create** and copy the **Client ID** (`xxxx.apps.googleusercontent.com`).
+
+### Step 3 — Deploy the Backend (`apps/api`) on Vercel
+1. In Vercel, import this GitHub repository and configure the first project:
    - **Root Directory**: `apps/api`
    - **Framework Preset**: Other
-   - **Build Command**: `pnpm build` (runs `prisma generate && nest build`, pre-configured in `apps/api/vercel.json`)
-3. Add environment variables in Vercel Project Settings:
-   - `NODE_ENV=production`
-   - `DATABASE_URL=<your-mongodb-atlas-uri>`
-   - `JWT_ACCESS_SECRET=<strong-32+-char-secret>`
-   - `JWT_REFRESH_SECRET=<strong-32+-char-secret>`
-   - `JWT_ACCESS_EXPIRES_IN=15m`
-   - `JWT_REFRESH_EXPIRES_IN=7d`
-   - `CORS_ORIGINS=https://<your-web-project>.vercel.app`
-4. Push the Prisma schema/indexes once against Atlas:
-   ```bash
-   DATABASE_URL="<your-mongodb-atlas-uri>" pnpm prisma:push
-   ```
-5. Deploy. Vercel routes requests through `apps/api/api/index.ts`.
+   - **Build Command**: `pnpm build` (already set in `apps/api/vercel.json`; compiles `src/serverless.ts` → `dist/serverless.js` served via `apps/api/api/index.js`)
+   - **Git Branch**: deploy from `phase-2/google-auth-vercel` (in Project Settings → Git → Production Branch, or deploy it as a branch/preview deployment)
+2. Add Environment Variables in **Vercel → Project Settings → Environment Variables**:
+   - `NODE_ENV` = `production`
+   - `DATABASE_URL` = *(your MongoDB Atlas URI from Step 1)*
+   - `JWT_ACCESS_SECRET` = *(generate locally with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`) *
+   - `JWT_REFRESH_SECRET` = *(a second distinct 48-byte random hex string)*
+   - `JWT_ACCESS_EXPIRES_IN` = `15m`
+   - `JWT_REFRESH_EXPIRES_IN` = `7d`
+   - `GOOGLE_CLIENT_ID` = *(your Google Web Client ID from Step 2)*
+   - `CORS_ORIGINS` = `http://localhost:5173` *(temporary — you will add your Vercel web URL in Step 5)*
+3. Deploy and copy your live API URL (`https://<your-api-project>.vercel.app`).
+4. Verify `https://<your-api-project>.vercel.app/api/health` returns `{"status":"ok","database":"connected",...}`.
 
-### 2. Deploy the Frontend (`apps/web`)
-1. Import the same repository in Vercel as a second project with:
+### Step 4 — Deploy the Frontend (`apps/web`) on Vercel
+1. Import the **same repository** in Vercel as a second project:
    - **Root Directory**: `apps/web`
    - **Framework Preset**: Vite (`apps/web/vercel.json` handles SPA rewrites)
-2. Add environment variables:
-   - `VITE_API_URL=https://<your-api-project>.vercel.app/api`
-   - `VITE_DEMO_DELAY_MS=0` *(or keep `600` if you want preview spinners active)*
-3. Deploy and ensure the live frontend URL is included in the API project's `CORS_ORIGINS`.
+   - **Git Branch**: `phase-2/google-auth-vercel`
+2. Add Environment Variables:
+   - `VITE_API_URL` = `https://<your-api-project>.vercel.app/api` *(from Step 3, no trailing slash)*
+   - `VITE_GOOGLE_CLIENT_ID` = *(your Google Web Client ID from Step 2)*
+   - `VITE_DEMO_DELAY_MS` = `0` *(optional — production defaults to `0` if omitted)*
+3. Deploy and copy your live Frontend URL (`https://<your-web-project>.vercel.app`).
 
----
+### Step 5 — Final Cross-Wiring (Connect Web URL to Google & API CORS)
+1. **Google Cloud Console**: Open your Web OAuth Client ID from Step 2 → under **Authorized JavaScript origins**, add `https://<your-web-project>.vercel.app` (no trailing slash) → **Save**. *(Google can take 1–5 minutes to propagate.)*
+2. **Vercel Backend Project (`apps/api`)**: Go to **Settings → Environment Variables** → update `CORS_ORIGINS` to:
+   ```text
+   https://<your-web-project>.vercel.app,http://localhost:5173
+   ```
+   Then trigger a **Redeploy** of the backend project so the updated `CORS_ORIGINS` takes effect.
 
-## Phase 2 Roadmap: Google Sign-In
-
-The MongoDB/Prisma data model is already prepared for Google Sign-In without breaking Phase 1 accounts:
-- `User.passwordHash` is nullable for OAuth-only sign-ups.
-- `OAuthAccount` stores `{ userId, provider: AuthProvider.GOOGLE, providerAccountId, accessToken, refreshToken, expiresAt }` with a unique index on `[provider, providerAccountId]`.
-- Adding Phase 2 only requires adding a Passport Google OAuth strategy (or Google ID-token verification endpoint) in `apps/api/src/auth/` that upserts `User` + `OAuthAccount` and issues the same `Session` + JWT pair.
+### Step 6 — Verify Live End-to-End
+1. Visit `https://<your-web-project>.vercel.app` → test email/password Sign Up & Sign In, then **Sign in with Google**.
+2. Confirm `/app` shows your name, Google avatar/badge, Recent Activity drawer, and that clicking **Log out** revokes the session cleanly.

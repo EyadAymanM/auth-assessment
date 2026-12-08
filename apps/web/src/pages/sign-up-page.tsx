@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { AuthShell } from '@/components/auth-shell';
+import { GoogleSignInButton } from '@/components/google-sign-in-button';
 import { PasswordRequirements } from '@/components/password-requirements';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,8 +16,9 @@ import { signUpSchema, type SignUpFormValues } from '@/lib/validation';
 
 export function SignUpPage() {
   const navigate = useNavigate();
-  const { signUp } = useAuth();
+  const { signUp, signInWithGoogle } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
+  const [isGooglePending, setIsGooglePending] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -63,6 +65,25 @@ export function SignUpPage() {
       } else {
         setServerError('Unable to create your account right now. Please try again.');
       }
+    }
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    setServerError(null);
+    setIsGooglePending(true);
+    try {
+      await signInWithGoogle(credential);
+      navigate('/app', { replace: true });
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setServerError(error.message);
+      } else {
+        setServerError(
+          'Unable to continue with Google right now. Please try again.',
+        );
+      }
+    } finally {
+      setIsGooglePending(false);
     }
   };
 
@@ -188,7 +209,7 @@ export function SignUpPage() {
 
         <Button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || isGooglePending}
           className="w-full font-semibold"
         >
           {isSubmitting ? (
@@ -203,6 +224,14 @@ export function SignUpPage() {
             </>
           )}
         </Button>
+
+        <GoogleSignInButton
+          mode="signup"
+          disabled={isSubmitting}
+          isLoading={isGooglePending}
+          onCredential={handleGoogleCredential}
+          onError={(message) => setServerError(message)}
+        />
       </form>
     </AuthShell>
   );

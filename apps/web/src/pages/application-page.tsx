@@ -99,27 +99,45 @@ export function ApplicationPage() {
           <Card>
             <CardContent className="p-6">
               <div className="flex flex-col gap-5">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Mail className="h-4 w-4 text-primary" aria-hidden="true" />
-                    <span>{user.email}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <ShieldCheck
-                        className="h-3.5 w-3.5 text-success"
+                <div className="flex items-start gap-4">
+                  {user.avatarUrl && (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.name}
+                      referrerPolicy="no-referrer"
+                      className="h-11 w-11 shrink-0 rounded-full border border-border object-cover"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                      <Mail
+                        className="h-4 w-4 shrink-0 text-primary"
                         aria-hidden="true"
                       />
-                      Verified via /api/auth/me
-                    </span>
-                    {session && (
-                      <span className="font-mono">
-                        {session.activeSessions}{' '}
-                        {session.activeSessions === 1
-                          ? 'active session'
-                          : 'active sessions'}
+                      <span className="truncate">{user.email}</span>
+                      {session?.linkedProviders.includes('GOOGLE') && (
+                        <Badge variant="secondary" className="text-xs">
+                          Google
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldCheck
+                          className="h-3.5 w-3.5 text-success"
+                          aria-hidden="true"
+                        />
+                        Verified via /api/auth/me
                       </span>
-                    )}
+                      {session && (
+                        <span className="font-mono">
+                          {session.activeSessions}{' '}
+                          {session.activeSessions === 1
+                            ? 'active session'
+                            : 'active sessions'}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 

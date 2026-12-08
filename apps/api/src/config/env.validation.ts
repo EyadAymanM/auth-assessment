@@ -50,6 +50,10 @@ class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
+  GOOGLE_CLIENT_ID?: string;
+
+  @IsString()
+  @IsOptional()
   CORS_ORIGINS: string = 'http://localhost:5173,http://127.0.0.1:5173';
 
   @IsString()
